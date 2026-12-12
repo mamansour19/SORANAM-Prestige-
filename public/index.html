@@ -172,6 +172,12 @@ dialog::backdrop { background: #130e0bd9; }
   .family-details .family-shortcuts { margin-top: .75rem; }
   .product-variants { display: flex; flex-wrap: wrap; gap: .4rem; }
   .product-variants-heading { font-weight: 650; margin-bottom: .3rem; }
+  .featured { padding-block: 2rem; }
+  .featured h2 { margin-bottom: 1rem; }
+  .catalog-group h3 { margin: 0 0 1rem; }
+  .catalog-group + .catalog-group { margin-top: 2.5rem; }
+  .catalog-group .card h4 { font-family: var(--serif); font-weight: 600; font-size: 1.15rem; margin: 0; }
+  .product-grid.catalog-groups { display: block; }
 </style>
 </head>
 <body>
@@ -193,7 +199,7 @@ dialog::backdrop { background: #130e0bd9; }
           <p class="kicker">Collections homme et femme</p>
           <h1 id="hero-title">L’élégance, <em>jusque dans<br>le détail.</em></h1>
           <p class="intro">Boubous, ensembles et pantalons confectionnés sur commande, à vos mesures.</p>
-          <a class="button light" href="#catalogue">Explorer les modèles <span aria-hidden="true">↘</span></a>
+          <a class="button light" href="#apercu">Explorer les modèles <span aria-hidden="true">↘</span></a>
           <a class="hero-packaging-link" href="#presentation">Sachets et cartes personnalisés</a>
         </div>
         <figure class="hero-image">
@@ -203,6 +209,10 @@ dialog::backdrop { background: #130e0bd9; }
       </div>
     </section>
 
+    <section class="wrap featured" id="apercu" aria-labelledby="featured-title">
+      <h2 id="featured-title">Un aperçu de la collection</h2>
+      <div class="product-grid" id="featured-models"></div>
+    </section>
     <section id="catalogue" class="wrap catalog" aria-labelledby="catalog-title">
       <div class="section-heading">
         <div><p class="kicker">Sur commande</p><h2 id="catalog-title">La collection</h2></div>
@@ -473,10 +483,21 @@ function matches(model, tokens) {
   return tokens.every(token => model.searchText.includes(token));
 }
 
-function drawCard(model) {
+function modelTitle(model) {
+  if (model.collection === 'Pantalons') return model.name;
+  if (model.series === 'Ensembles à double haut') return 'Ensemble à double haut · ' + model.name;
+  if (model.series === 'Bazin riche Getzner') return 'Boubou Getzner · ' + model.name;
+  if (model.name.startsWith('Ensemble ') || model.name.includes('· Ensemble ')) return model.name;
+  if (model.collection === 'Femme') return 'Tenue femme · ' + model.name;
+  return /^(Boubou|Tunique|Costume|Chemise)\b/.test(model.name) ? model.name : 'Boubou homme · ' + model.name;
+}
+
+function drawCard(model, { showcase = '', grouped = false } = {}) {
   const article = makeElement('article', 'card');
+  article.dataset.ref = model.ref;
+  const title = modelTitle(model);
   const views = model.details;
-  const featuredView = viewField.value === 'label' ? views.find(view => view.type === 'label' && view.image) : views[0];
+  const featuredView = showcase ? null : viewField.value === 'label' ? views.find(view => view.type === 'label' && view.image) : views[0];
   const featuredIndex = featuredView ? views.indexOf(featuredView) + 1 : 0;
   const imageButton = makeElement('button', 'card-media');
   imageButton.type = 'button';
@@ -500,8 +521,8 @@ function drawCard(model) {
 
   const copy = makeElement('div', 'card-copy');
   copy.append(
-    makeElement('p', 'kicker', model.series),
-    makeElement('h3', '', model.name),
+    makeElement('p', 'kicker', showcase || model.series),
+    makeElement(grouped ? 'h4' : 'h3', '', title),
     makeElement('p', 'card-note', [model.ref, featuredView && viewName(featuredView)].filter(Boolean).join(' · ')),
     makeElement('p', 'price', formatPrice(model))
   );
@@ -523,38 +544,40 @@ function drawCard(model) {
   return article;
 }
 
-function interleave(groups) {
-  const ordered = [];
-  const longest = Math.max(0, ...groups.map(group => group.length));
-  for (let index = 0; index < longest; index += 1) {
-    for (const group of groups) {
-      if (group[index]) ordered.push(group[index]);
-    }
-  }
-  return ordered;
-}
+const catalogGroups = [
+  { title: 'Boubous et ensembles homme', includes: model => model.collection === 'Homme' },
+  { title: 'Boubous et tenues femme', includes: model => model.collection === 'Femme' },
+  { title: 'Pantalons homme', includes: model => model.collection === 'Pantalons' && !model.womenPants },
+  { title: 'Pantalons femme', includes: model => model.womenPants }
+];
 
-function overviewOrder(items) {
-  const collections = new Map();
-  for (const model of items) {
-    const group = model.womenPants ? 'Pantalons femme' : model.collection;
-    if (!collections.has(group)) collections.set(group, new Map());
-    const series = collections.get(group);
-    if (!series.has(model.series)) series.set(model.series, []);
-    series.get(model.series).push(model);
-  }
-  return interleave([...collections.values()].map(series => interleave([...series.values()])));
+function byPrice(a, b) {
+  return (a.price ?? Infinity) - (b.price ?? Infinity) ||
+    a.series.localeCompare(b.series, 'fr') || a.name.localeCompare(b.name, 'fr') ||
+    a.ref.localeCompare(b.ref, 'fr');
 }
 
 function render(append = false) {
   const tokens = normalize(searchField.value.trim()).split(/\s+/).filter(Boolean);
-  const unfiltered = !collection && !tokens.length && !seriesField.value && !viewField.value;
-  const matching = unfiltered ? overviewOrder(models) : models.filter(model => matches(model, tokens));
-  const limit = unfiltered ? matching.length : visibleLimit;
+  const grouped = !collection && !tokens.length && !seriesField.value && !viewField.value;
+  const matching = grouped ? models : models.filter(model => matches(model, tokens)).sort(byPrice);
   const start = append ? results.children.length : 0;
-  const visible = matching.slice(start, limit);
+  const limit = grouped ? matching.length : visibleLimit;
+  results.classList.toggle('catalog-groups', grouped);
   if (!append) results.replaceChildren();
-  for (const model of visible) results.append(drawCard(model));
+  if (grouped) {
+    for (const group of catalogGroups) {
+      const section = makeElement('section', 'catalog-group');
+      const grid = makeElement('div', 'product-grid');
+      for (const model of matching.filter(group.includes).sort(byPrice)) {
+        grid.append(drawCard(model, { grouped: true }));
+      }
+      section.append(makeElement('h3', '', group.title), grid);
+      results.append(section);
+    }
+  } else {
+    for (const model of matching.slice(start, limit)) results.append(drawCard(model));
+  }
 
   const shown = Math.min(limit, matching.length);
   const plural = matching.length > 1 ? 's' : '';
@@ -563,7 +586,7 @@ function render(append = false) {
     : '0 modèle';
   byId('empty-state').hidden = matching.length !== 0;
   moreButton.hidden = shown >= matching.length;
-  if (append) visible.length && results.children[start].querySelector('button')?.focus();
+  if (append && start < shown) results.children[start].querySelector('button')?.focus();
 }
 
 function restartResults() {
@@ -661,7 +684,7 @@ function showProduct(model, trigger, selectedIndex = 0) {
     button.addEventListener('click', () => showProduct(item, lastTrigger));
     variantLinks.append(button);
   }
-  byId('product-title').textContent = model.name;
+  byId('product-title').textContent = modelTitle(model);
   byId('product-description').textContent = model.description;
   byId('product-description').hidden = !model.description;
   byId('product-price').textContent = formatPrice(model);
@@ -819,6 +842,10 @@ for (const series of [...new Set(models.map(model => model.series))].sort((a, b)
 }
 
 window.addEventListener('hashchange', showLinkedProduct);
+const featured = byId('featured-models');
+for (const [ref, showcase] of [['08.04', 'Boubou homme'], ['F13', 'Boubou femme'], ['P03', 'Pantalon homme'], ['PF13', 'Pantalon femme']]) {
+  featured.append(drawCard(models.find(model => model.ref === ref), { showcase }));
+}
 drawSeries();
 render();
 showLinkedProduct();
